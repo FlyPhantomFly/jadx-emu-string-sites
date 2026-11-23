@@ -101,7 +101,7 @@ class StringSiteAnalyzerTest {
         assertEquals("WM-Data", decoded(tagged).value)
         assertEquals(Confidence.FOLDED, decoded(tagged).confidence)
         assertTrue(report.decrypted.none { it.site.method.startsWith("Lfx/Use;->tag") })
-        assertTrue(report.summary().let { true } && report.folded.any { it.site.method == "Lfx/Use;->tagA()Ljava/lang/String;" })
+        assertTrue(report.folded.any { it.site.method == "Lfx/Use;->tagA()Ljava/lang/String;" })
     }
 
     @Test fun reportTextSeparatesDecryptedFromFolded() {

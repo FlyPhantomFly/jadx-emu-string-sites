@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.1
+
+- Helper calls under an **incomplete** dataflow are now reported as `ANALYSIS_INCOMPLETE` ("dataflow stopped early; reachability unknown") instead of asserting `UNREACHABLE` — mirroring the sink handling in the same scan, so a capped run no longer claims dead code.
+- The `confidenceOf` documentation was corrected to the actual rule (a synthetic name AND a decoder-shaped body; canonical in 0.3.0) — three contradictory comments collapsed into one.
+- A no-op assertion was removed from the tests.
+- Real-target evidence: OnePay 5.102.5 `base.apk` — 1148 sites (7 decrypted, 44 trivial, 631 folded, 466 skipped), 12 decryptor helpers identified.
+
+# Changes
+
 ## 0.3.0
 
 Recovered strings are now sorted into decrypted, trivial and folded by how they were recovered, instead of a single "decoded" count that mixed real decryptor output with library constants.

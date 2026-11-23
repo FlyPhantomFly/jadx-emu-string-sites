@@ -4,7 +4,7 @@ plugins {
     kotlin("jvm") version "2.3.10"
 }
 
-version = System.getenv("VERSION") ?: "0.3.0"
+version = System.getenv("VERSION") ?: "0.3.1"
 
 // Built against io.github.flyphantomfly:jadx-emu. It only uses Dataflow, Vm.invoke and DiagnosticSink.
 // Set EMU_VERSION if the engine in ~/.m2 has a different version.

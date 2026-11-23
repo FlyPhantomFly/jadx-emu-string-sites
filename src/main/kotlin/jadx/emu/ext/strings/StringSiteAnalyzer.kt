@@ -29,7 +29,7 @@ class StringSiteAnalyzer(
     private val engine: EngineContext,
     private val settings: AnalyzerSettings = AnalyzerSettings(),
 ) {
-    private class Call(val index: Int, val insn: DalvikInsn, val ref: MethodRef, val args: List<Any?>?, val reachable: Boolean)
+    private class Call(val index: Int, val insn: DalvikInsn, val ref: MethodRef, val args: List<Any?>?, val reachable: Boolean, val complete: Boolean)
 
     private class SinkScan(val sink: Sink, val value: Any?, val charset: Any?, val tier1: Outcome)
 
@@ -82,7 +82,8 @@ class StringSiteAnalyzer(
             val label = sig(c.ref)
             when {
                 s.failure != null -> callOutcome[id] = s.failure
-                !c.reachable -> callOutcome[id] = Skipped(Reason.UNREACHABLE, "dataflow found no path to this call")
+                !c.reachable -> callOutcome[id] = if (c.complete) Skipped(Reason.UNREACHABLE, "dataflow found no path to this call")
+                else Skipped(Reason.ANALYSIS_INCOMPLETE, "dataflow stopped early; reachability unknown")
                 c.args == null -> callOutcome[id] = Skipped(Reason.NON_CONSTANT_ARGUMENTS, "arguments at this call are not all constants")
                 c.ref.let { isNativeHelper(it) } -> callOutcome[id] = Skipped(Reason.NATIVE_METHOD, "${sig(c.ref)} is a native method; the decryption is in a .so, not in the dex")
                 else -> {
@@ -163,7 +164,7 @@ class StringSiteAnalyzer(
             return Scan(
                 m, targets,
                 sinks.map { SinkScan(it, null, null, failure) },
-                candidateIdx.map { Call(it, m.insns[it], m.insns[it].ref as MethodRef, null, false) },
+                candidateIdx.map { Call(it, m.insns[it], m.insns[it].ref as MethodRef, null, false, false) },
                 failure,
             )
         }
@@ -181,7 +182,7 @@ class StringSiteAnalyzer(
         val calls = candidateIdx.map { i ->
             val insn = m.insns[i]
             val ref = insn.ref as MethodRef
-            Call(i, insn, ref, if (res.reachable[i]) constArgs(res, i, insn, ref) else null, res.reachable[i])
+            Call(i, insn, ref, if (res.reachable[i]) constArgs(res, i, insn, ref) else null, res.reachable[i], res.complete)
         }
         return Scan(m, targets, sinkScans, calls, null)
     }
@@ -291,24 +292,16 @@ class StringSiteAnalyzer(
     }
 
     /**
-     * DECRYPTED if the helper's owner is obfuscated (short/single-char class or package segments) or its body does
-     * decode arithmetic; FOLDED otherwise. So a named library helper that merely concatenates (WorkManager's tag
-     * prefixer, a hex-decode of a literal certificate) reads as folded, not as a recovered secret.
-     */
-    /**
-     * A helper is a real string decryptor only if its NAME is synthetic/obfuscated (DexGuard renames decryptors to short
-     * or `$$`-prefixed names) AND its body does transform arithmetic. Both are required: a minified library method such as
-     * `androidx/work/x->i` has a short name but only concatenates (fails arithmetic -> folded); a normally-named library
-     * method such as `org/bouncycastle/.../Hex->decode` does byte work but keeps its real name (fails the name test ->
-     * folded). Confirmed on two real DexGuard apps (OnePay `a(SIB)` XOR, VFS `$$e(SIB)` XOR stay; the ~20 library helpers
-     * per app - bouncycastle/tink/media3/gms Preconditions - demote). A recovered value is only DECRYPTED if it is
-     * non-trivial; a single char or an all-control/null/whitespace value is TRIVIAL (recovered, but a token not a secret).
+     * A helper is a real string decryptor only if its NAME is synthetic/obfuscated (short or `$$`-prefixed, as DexGuard
+     * renames decryptors) AND its body looks like a decoder (`looksLikeDecoder`: transform arithmetic, or a call to
+     * another synthetic-named non-framework helper). Both are required: a minified library method such as
+     * `androidx/work/x->i` has a short name but only concatenates, and a normally-named library method such as
+     * `org/bouncycastle/.../Hex->decode` does byte work but keeps its real name. The decision uses only the helper's
+     * name and its own body, never an inner codec resolved from another dex, so it is deterministic across dex sets.
+     * A recovered value is DECRYPTED unless it is trivial (single char, or all control/null/whitespace), reported as
+     * TRIVIAL. This is the canonical rule; see CHANGES.md 0.3.0.
      */
     private fun confidenceOf(ref: MethodRef, arithOf: Map<String, Boolean>, value: String): Confidence {
-        // DECRYPTED means "recovered via an obfuscated-named helper" - not a secrecy judgement. A library/normally-named
-        // helper (Hex.decode, getUtf8Bytes, checkNotEmpty, WorkManager's "WM-" prefixer) is FOLDED. This is decided by the
-        // helper NAME alone, deterministically, so it does not depend on resolving an inner codec across dex files.
-        // (arithOf is still reported on each helper for information, but no longer gates the confidence.)
         val isDecoder = syntheticName(ref) && arithOf[key(ref)] == true
         if (!isDecoder) return Confidence.FOLDED
         return if (isTrivialValue(value)) Confidence.TRIVIAL else Confidence.DECRYPTED
