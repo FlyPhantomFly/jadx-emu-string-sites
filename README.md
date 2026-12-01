@@ -10,7 +10,7 @@ It looks for places where the app builds a string from a char[] or byte[] (`new 
 
 ## Install
 
-You need jadx with the jadx-emu 0.2.0 plugin installed, and the engine in `~/.m2` so the build can find it.
+You need jadx with the jadx-emu 0.4.4 plugin installed, and the engine in `~/.m2` so the build can find it.
 
 ```
 ./scripts/deploy.sh
