@@ -8,7 +8,7 @@ version = System.getenv("VERSION") ?: "0.3.1"
 
 // Built against io.github.flyphantomfly:jadx-emu. It only uses Dataflow, Vm.invoke and DiagnosticSink.
 // Set EMU_VERSION if the engine in ~/.m2 has a different version.
-val emuVersion = System.getenv("EMU_VERSION") ?: "0.2.0"
+val emuVersion = System.getenv("EMU_VERSION") ?: "0.4.4"
 
 repositories {
     mavenLocal()
