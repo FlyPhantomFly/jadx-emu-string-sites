@@ -16,7 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
 
-const val STRING_SITES_VERSION = "0.3.0"
+const val STRING_SITES_VERSION = "0.3.2"
 
 /**
  * Finds decrypted strings in the loaded app and reports every site it could not decode, with the reason.
@@ -33,7 +33,7 @@ class StringSitesExtension : EmuExtension {
         name = "String sites",
         description = "Finds decrypted strings by sink and by usage, and reports what it could not decode and why",
         mode = ExtensionMode.ON_DEMAND,
-        requiredEmuVersion = "0.1.0",
+        requiredEmuVersion = "0.4.4",
     )
 
     override fun init(ctx: EmuExtensionContext) {
@@ -50,14 +50,20 @@ class StringSitesExtension : EmuExtension {
                 if (Files.exists(f)) runCatching { Files.newInputStream(f).use { p.load(it) } }
                     .onFailure { log.warn("string-sites: cannot read {}: {}", f, it.toString()) }
                 else log.info("string-sites: no config file, using defaults. Create {} (autoAnalyze=true) to run.", f)
-                fun int(k: String, d: Int) = p.getProperty(k)?.trim()?.toIntOrNull() ?: d
+                // A value that does not parse keeps the default and says so, naming the key and the value.
+                fun <T : Any> value(k: String, d: T, parse: (String) -> T?): T {
+                    val raw = p.getProperty(k)?.trim() ?: return d
+                    return parse(raw) ?: d.also { log.warn("string-sites: {}={} in {} is not valid, using {}", k, raw, f, d) }
+                }
+                fun int(k: String, d: Int) = value(k, d) { it.toIntOrNull() }
+                fun bool(k: String, d: Boolean) = value(k, d) { it.toBooleanStrictOrNull() }
                 val base = AnalyzerSettings()
                 val settings = AnalyzerSettings(
-                    limits = ExecLimits(maxSteps = int("maxSteps", 2_000_000), maxMillis = (p.getProperty("maxMillis")?.trim()?.toLongOrNull() ?: 5_000L), maxDepth = int("maxDepth", 32)),
+                    limits = ExecLimits(maxSteps = int("maxSteps", 2_000_000), maxMillis = value("maxMillis", 5_000L) { it.toLongOrNull() }, maxDepth = int("maxDepth", 32)),
                     helperMinConstantSites = int("helperMinConstantSites", base.helperMinConstantSites),
-                    allowNoArgHelpers = p.getProperty("allowNoArgHelpers")?.trim()?.toBooleanStrictOrNull() ?: base.allowNoArgHelpers,
+                    allowNoArgHelpers = bool("allowNoArgHelpers", base.allowNoArgHelpers),
                 )
-                return Config(p.getProperty("autoAnalyze")?.trim()?.toBooleanStrictOrNull() ?: false, settings, p.getProperty("classPrefix")?.trim()?.ifEmpty { null })
+                return Config(bool("autoAnalyze", false), settings, p.getProperty("classPrefix")?.trim()?.ifEmpty { null })
             }
         }
     }
@@ -82,7 +88,12 @@ internal class StringSitesPass(private val ctx: EmuExtensionContext, private val
         val started = System.nanoTime()
         val source = ctx.emu.source
         val methods = source.allMethods().filter { cfg.classPrefix == null || it.declClass.startsWith(cfg.classPrefix) }
-        val report = StringSiteAnalyzer(source, ctx.emu.engine, cfg.settings).analyze(methods)
+        log.info("string-sites: scanning {} methods", methods.size)
+        var lastLog = System.nanoTime()
+        val report = StringSiteAnalyzer(source, ctx.emu.engine, cfg.settings).analyze(methods) { done, total ->
+            val now = System.nanoTime()
+            if (now - lastLog >= 30_000_000_000L) { lastLog = now; log.info("string-sites: {} of {} methods scanned", done, total) }
+        }
         val json = ctx.dataDir.resolve("strings-report.json")
         val txt = ctx.dataDir.resolve("strings-report.txt")
         Files.createDirectories(ctx.dataDir)

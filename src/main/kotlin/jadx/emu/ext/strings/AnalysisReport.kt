@@ -48,7 +48,7 @@ class AnalysisReport(val results: List<SiteResult>, val helpers: List<HelperInfo
         }
         if (decrypted.isNotEmpty()) {
             appendLine("decrypted strings (grouped by decryptor):")
-            val byHelper = decrypted.groupBy { (it.outcome as Decoded).via?.substringBefore(" @")?.substringBefore(" ")?.let { v -> v.substringBefore("->").let { c -> c } }?.let { _ -> (it.outcome as Decoded).via!!.substringBefore(" @") } ?: "?" }
+            val byHelper = decrypted.groupBy { (it.outcome as Decoded).via?.substringBefore(" @") ?: "?" }
             for ((helper, sites) in byHelper.entries.sortedByDescending { it.value.size }) {
                 appendLine("  via ${shortSig(helper)}  (${sites.size})")
                 for (r in sites.take(maxSkipped)) {

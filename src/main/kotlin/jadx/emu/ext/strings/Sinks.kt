@@ -40,13 +40,13 @@ object Sinks {
 
     // --- control flow facts used to decide whether a value can be traced to the call that produced it -------------------------------
 
-    /** Offsets some branch, switch or exception handler can jump to. A superset on purpose: both absolute and relative readings are added. */
+    /** Offsets some branch, switch or exception handler can jump to. An if or goto target is already absolute; a switch target is relative to the switch instruction. */
     fun jumpTargets(m: DexMethod): Set<Int> {
         val s = HashSet<Int>()
         for (insn in m.insns) {
             val op = insn.opcode.name
-            if (op.startsWith("IF_") || op.startsWith("GOTO")) { s.add(insn.target); s.add(insn.offset + insn.target) }
-            (insn.payload as? SwitchPayload)?.targets?.forEach { t -> s.add(t); s.add(insn.offset + t) }
+            if (op.startsWith("IF_") || op.startsWith("GOTO")) s.add(insn.target)
+            (insn.payload as? SwitchPayload)?.targets?.forEach { t -> s.add(insn.offset + t) }
         }
         for (t in m.tries) for (h in t.handlers) s.add(h.offset)
         return s
@@ -94,7 +94,6 @@ object Sinks {
     fun doesDecodingArithmetic(m: DexMethod): Boolean {
         var arrayWrite = false
         var transform = false
-        var loopCounterOnly = true
         for (insn in m.insns) {
             val op = insn.opcode.name
             when {
@@ -102,13 +101,13 @@ object Sinks {
                 // counter, so it does NOT count on its own: org.bouncycastle.util.Strings.toByteArray is just
                 // `b[i]=(byte)s.charAt(i)` with an `add-int/lit8` counter, which must read as NOT a decoder.)
                 op.startsWith("XOR_") || op.startsWith("MUL_") || op.startsWith("RSUB") ||
-                    op.startsWith("SHL_") || op.startsWith("SHR_") || op.startsWith("USHR") -> { transform = true; loopCounterOnly = false }
+                    op.startsWith("SHL_") || op.startsWith("SHR_") || op.startsWith("USHR") -> transform = true
                 // an ADD/SUB that is NOT the `+1`/`-1` of a lit8 counter (i.e. two-register, or a non-unit literal) is a real transform
-                (op.startsWith("ADD_") || op.startsWith("SUB_")) && !isUnitLiteralStep(insn) -> { transform = true; loopCounterOnly = false }
+                (op.startsWith("ADD_") || op.startsWith("SUB_")) && !isUnitLiteralStep(insn) -> transform = true
                 op.startsWith("APUT") -> arrayWrite = true
             }
         }
-        return transform && arrayWrite && !loopCounterOnly
+        return transform && arrayWrite
     }
 
     /** True for `add-int/lit8 x, y, 1` / `-1` style instructions - a loop counter step, not a data transform. */

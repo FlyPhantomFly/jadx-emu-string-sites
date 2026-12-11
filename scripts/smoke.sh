@@ -8,12 +8,13 @@ DATA="$HOME/.config/jadx/plugins-data/jadx-emu/data/string-sites"; PROPS="$DATA/
 command -v jadx >/dev/null || { echo "jadx not on PATH" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "python3 needed to validate the JSON" >&2; exit 2; }
 mkdir -p "$DATA"; bak=$(mktemp); had=0; [ -f "$PROPS" ] && { cp "$PROPS" "$bak"; had=1; }
-trap 'if [ "$had" -eq 1 ]; then cp "$bak" "$PROPS"; else rm -f "$PROPS"; fi; rm -f "$bak"' EXIT
+work=$(mktemp -d); LOG="$work/jadx.log"
+trap 'if [ "$had" -eq 1 ]; then cp "$bak" "$PROPS"; else rm -f "$PROPS"; fi; rm -f "$bak"; rm -rf "$work"' EXIT
 run() { # fixture, extra properties
   printf 'autoAnalyze=true\n%s\n' "$2" > "$PROPS"; rm -f "$DATA"/strings-report.*
-  timeout 300 jadx -v --no-src --no-res -d "$(mktemp -d)" "$HERE/fixtures/$1" > /tmp/string-sites-smoke.log 2>&1 || true
-  grep -E "string-sites v|jadx-emu .* loaded" /tmp/string-sites-smoke.log | sed 's/^/  /'
-  [ -f "$DATA/strings-report.json" ] || { echo "SMOKE: FAIL - no report written. Last lines:"; grep -E "ERROR|Exception|string-sites|NoSuchMethod" /tmp/string-sites-smoke.log | tail -8; exit 1; }
+  rm -rf "$work/out"; timeout 300 jadx -v --no-src --no-res -d "$work/out" "$HERE/fixtures/$1" > "$LOG" 2>&1 || true
+  grep -E "string-sites v|jadx-emu .* loaded" "$LOG" | sed 's/^/  /'
+  [ -f "$DATA/strings-report.json" ] || { echo "SMOKE: FAIL - no report written. Last lines:"; grep -E "ERROR|Exception|string-sites|NoSuchMethod" "$LOG" | tail -8; exit 1; }
 }
 echo "== fixture 1 (mixed: every outcome and reason)"
 run string-sites-fixture.dex $'maxSteps=20000\nmaxMillis=3000\nmaxDepth=16'
@@ -30,8 +31,7 @@ assert {"app-secret", "https://example.test/api"} <= vals, vals
 byconf = {(x["value"], x["confidence"]) for x in r["sites"] if x["status"] == "decoded"}
 assert ("app-secret", "DECRYPTED") in byconf, byconf
 assert ("deleg-one", "DECRYPTED") in byconf, "delegated decryptor must decrypt"
-assert any(v.startswith("WM-") and c=="FOLDED" for v,c in byconf), "WM- prefixer (framework-only) must fold"
-assert any(c == "FOLDED" and v.startswith("WM-") for v, c in byconf), "WM- prefixer must fold"
+assert any(v.startswith("WM-") and c == "FOLDED" for v, c in byconf), "WM- prefixer (framework-only) must fold"
 assert any(c == "TRIVIAL" for v, c in byconf), "single-char decryptor output must be trivial"
 print("  ok: 58 found / 44 decoded (11 decrypted, 3 trivial, 30 folded) / 14 skipped; WM-/char-copy folded, single-char trivial, xor secret decrypted, native -> NATIVE_METHOD")
 PY

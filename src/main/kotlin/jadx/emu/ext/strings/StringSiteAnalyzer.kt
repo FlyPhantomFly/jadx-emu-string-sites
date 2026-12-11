@@ -49,10 +49,12 @@ class StringSiteAnalyzer(
         val cache = HashMap<List<Any?>, HelperValue>()
     }
 
-    fun analyze(methods: Collection<DexMethod>): AnalysisReport {
+    /** Analyze [methods]; [progress] is called after each method with (methods done, total) during the scan phase. */
+    fun analyze(methods: Collection<DexMethod>, progress: ((Int, Int) -> Unit)? = null): AnalysisReport {
         // ---- phase A: dataflow once per method that has a sink or a candidate helper call --------------------------------------
         val scans = ArrayList<Scan>()
-        for (m in methods) {
+        for ((i, m) in methods.withIndex()) {
+            progress?.invoke(i + 1, methods.size)
             val sinks = Sinks.find(m)
             val calls = candidateCalls(m)
             if (sinks.isEmpty() && calls.isEmpty()) continue
@@ -87,7 +89,12 @@ class StringSiteAnalyzer(
                 c.args == null -> callOutcome[id] = Skipped(Reason.NON_CONSTANT_ARGUMENTS, "arguments at this call are not all constants")
                 c.ref.let { isNativeHelper(it) } -> callOutcome[id] = Skipped(Reason.NATIVE_METHOD, "${sig(c.ref)} is a native method; the decryption is in a .so, not in the dex")
                 else -> {
-                    val run = runs.getOrPut(key(c.ref)) { newRun(c.ref) } ?: continue
+                    val run = runs.getOrPut(key(c.ref)) { newRun(c.ref) }
+                    if (run == null) {
+                        // isCandidate admits only helpers with code here, so this is a guard: a site is reported, never dropped
+                        callOutcome[id] = Skipped(Reason.ANALYSIS_FAILED, "${sig(c.ref)} has no code in the analyzed dex")
+                        continue
+                    }
                     when (val v = runHelper(run, c.args)) {
                         is HelperValue.Ok -> { callValue[id] = v; callOutcome[id] = Decoded(v.text, 2, label, confidenceOf(c.ref, arithOf, v.text), v.note) }
                         is HelperValue.Fail -> callOutcome[id] = Skipped(v.reason, v.detail)
@@ -274,11 +281,9 @@ class StringSiteAnalyzer(
     }
 
     /** A sink fed by a decoded helper call: apply the sink's own conversion to what the helper returned. */
-    private fun textOf(ok: HelperValue.Ok): String = ok.text
-
     private fun fromHelper(ss: SinkScan, fed: HelperValue.Ok, ref: MethodRef, callOffset: Int, arithOf: Map<String, Boolean>): Outcome? {
         val via = "${sig(ref)} @$callOffset"
-        val conf = confidenceOf(ref, arithOf, textOf(fed))
+        val conf = confidenceOf(ref, arithOf, fed.text)
         val raw = fed.raw
         return when (ss.sink.kind) {
             SiteKind.INTERN -> if (raw is String) Decoded(raw, 2, via, conf) else null
@@ -307,14 +312,6 @@ class StringSiteAnalyzer(
         return if (isTrivialValue(value)) Confidence.TRIVIAL else Confidence.DECRYPTED
     }
 
-    /**
-     * The name is NOT a real library identifier - i.e. it looks machine-generated. A `$$`-prefixed or short (<=3 char)
-     * method name is synthetic; a longer name is treated as a real library method only if it reads like words - a
-     * camelCase hump (`getUtf8Bytes`, `checkNotEmpty`, `createKey`, `intToStringMaxRadix`) or an all-lowercase word of
-     * 5+ chars (`decode`, `getname`). Everything else is synthetic. The arithmetic gate (AND, in confidenceOf) is the
-     * real decider; this only strips names that are obviously library methods, which is enough to demote the ~20
-     * library false-positives per real app while keeping `dec`, `a`, `$$e`, `K` and the like.
-     */
     /**
      * Does this method look like a real decoder (not a library constant helper)? A method qualifies if it either does
      * transform arithmetic itself, OR it invokes another **synthetic-named, non-framework** helper - its codec. The
@@ -345,6 +342,14 @@ class StringSiteAnalyzer(
             c.startsWith("org.json.") || c.startsWith("com.google.") || c.startsWith("org.bouncycastle.")
     }
 
+    /**
+     * The name is NOT a real library identifier - i.e. it looks machine-generated. A `$$`-prefixed or short (<=3 char)
+     * method name is synthetic; a longer name is treated as a real library method only if it reads like words - a
+     * camelCase hump (`getUtf8Bytes`, `checkNotEmpty`, `createKey`, `intToStringMaxRadix`) or an all-lowercase word of
+     * 5+ chars (`decode`, `getname`). Everything else is synthetic. The arithmetic gate (AND, in confidenceOf) is the
+     * real decider; this only strips names that are obviously library methods, which is enough to demote the ~20
+     * library false-positives per real app while keeping `dec`, `a`, `$$e`, `K` and the like.
+     */
     private fun syntheticName(ref: MethodRef): Boolean = !libraryLikeName(ref.name)
 
     private fun libraryLikeName(name: String): Boolean {

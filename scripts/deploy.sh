@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build, test and install string-sites as the only string-sites jar in the jadx-emu extensions directory.
 # Usage: scripts/deploy.sh [version]
-# The jadx-emu engine (EMU_VERSION, default 0.2.0) has to be in ~/.m2 already.
+# The jadx-emu engine (EMU_VERSION, default: the pin in build.gradle.kts) has to resolve, from Maven Central or ~/.m2.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EXT="$HOME/.config/jadx/plugins-data/jadx-emu/extensions"
